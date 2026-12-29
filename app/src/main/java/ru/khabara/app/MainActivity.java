@@ -11,6 +11,7 @@ import android.net.http.SslError;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import androidx.webkit.WebSettingsCompat;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.net.Uri;
@@ -152,6 +153,13 @@ public class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         // Режим HTML + CSS: выполнение JavaScript и хранилища отключены.
         settings.setJavaScriptEnabled(false);
+        // Автоматическое затемнение WebView по системной теме Android.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WebSettingsCompat.setForceDark(settings, WebSettingsCompat.FORCE_DARK_AUTO);
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true);
+        }
         settings.setDomStorageEnabled(false);
         settings.setDatabaseEnabled(false);
         settings.setLoadsImagesAutomatically(true);
