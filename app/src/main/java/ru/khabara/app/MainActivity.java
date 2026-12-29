@@ -6,6 +6,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.webkit.SslErrorHandler;
+import android.net.http.SslError;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -13,9 +15,17 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.net.Uri;
 import android.graphics.Color;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Button;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.NetworkType;
@@ -30,7 +40,16 @@ public class MainActivity extends Activity {
     public static final String EXTRA_OPEN_URL = "ru.khabara.app.OPEN_URL";
     private static final int NOTIFICATION_PERMISSION_REQUEST = 41;
     private static final String WORK_NAME = "khabara_rss_news_check";
+    private static final String HOME_URL = "https://khabara.ru/";
+    private static final String RETRY_URL = "https://khabara.ru/__app_retry__";
+
     private WebView webView;
+    private SwipeRefreshLayout swipeRefresh;
+    private TextView errorMessage;
+    private FrameLayout errorOverlay;
+    private FrameLayout pageContainer;
+    private String targetUrl = HOME_URL;
+    private boolean showingError = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -38,10 +57,84 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.rgb(22, 55, 91));
         getWindow().setNavigationBarColor(Color.BLACK);
 
+        buildScreen();
+        configureWebView();
+
+        if (savedInstanceState != null) {
+            String restoredUrl = savedInstanceState.getString("targetUrl");
+            if (restoredUrl != null && restoredUrl.startsWith("https://khabara.ru/")) targetUrl = restoredUrl;
+            if (webView.restoreState(savedInstanceState) == null) loadSite();
+        } else {
+            String target = getIntent().getStringExtra(EXTRA_OPEN_URL);
+            if (target != null && target.startsWith("https://khabara.ru/")) targetUrl = target;
+            loadSite();
+        }
+
+        scheduleRssChecks();
+        requestNotificationPermissionIfNeeded();
+    }
+
+    private void buildScreen() {
+        swipeRefresh = new SwipeRefreshLayout(this);
+        swipeRefresh.setColorSchemeColors(Color.rgb(0, 145, 235), Color.rgb(22, 55, 91));
+
+        pageContainer = new FrameLayout(this);
         webView = new WebView(this);
         webView.setBackgroundColor(Color.WHITE);
-        setContentView(webView);
+        pageContainer.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
+        LinearLayout errorPage = new LinearLayout(this);
+        errorPage.setOrientation(LinearLayout.VERTICAL);
+        errorPage.setGravity(Gravity.CENTER);
+        errorPage.setPadding(dp(32), dp(24), dp(32), dp(24));
+        errorPage.setBackgroundColor(Color.WHITE);
+
+        TextView symbol = new TextView(this);
+        symbol.setText("☁");
+        symbol.setTextSize(58);
+        symbol.setTextColor(Color.rgb(120, 130, 140));
+        symbol.setGravity(Gravity.CENTER);
+        errorPage.addView(symbol, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView title = new TextView(this);
+        title.setText("Сайт временно недоступен");
+        title.setTextSize(21);
+        title.setTextColor(Color.rgb(35, 45, 55));
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(12), 0, dp(8));
+        errorPage.addView(title);
+
+        errorMessage = new TextView(this);
+        errorMessage.setText("Не удалось загрузить Khabara.Ru. Проверьте подключение к интернету или попробуйте позже.");
+        errorMessage.setTextSize(15);
+        errorMessage.setTextColor(Color.rgb(100, 110, 120));
+        errorMessage.setGravity(Gravity.CENTER);
+        errorMessage.setPadding(0, 0, 0, dp(22));
+        errorPage.addView(errorMessage);
+
+        Button retryButton = new Button(this);
+        retryButton.setText("Обновить страницу");
+        retryButton.setOnClickListener(v -> loadSite());
+        errorPage.addView(retryButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        errorOverlay = new FrameLayout(this);
+        errorOverlay.addView(errorPage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        errorOverlay.setVisibility(View.GONE);
+        pageContainer.addView(errorOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        swipeRefresh.addView(pageContainer, new SwipeRefreshLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        swipeRefresh.setOnChildScrollUpCallback((parent, child) -> webView != null && webView.canScrollVertically(-1));
+        swipeRefresh.setOnRefreshListener(this::loadSite);
+        setContentView(swipeRefresh);
+    }
+
+    private void configureWebView() {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -58,23 +151,74 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
+                if (RETRY_URL.equals(uri.toString())) {
+                    loadSite();
+                    return true;
+                }
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme();
                 if (scheme.equals("http") || scheme.equals("https")) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) { }
                 return true;
             }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (url != null && url.startsWith("https://khabara.ru/") && !RETRY_URL.equals(url)) {
+                    targetUrl = url;
+                }
+                showingError = false;
+                setErrorVisible(false);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                swipeRefresh.setRefreshing(false);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request,
+                                        android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request.isForMainFrame()) showLoadError();
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                            android.webkit.WebResourceResponse response) {
+                super.onReceivedHttpError(view, request, response);
+                if (request.isForMainFrame() && response.getStatusCode() >= 400) showLoadError();
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                handler.cancel();
+                showLoadError();
+            }
         });
+    }
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState);
-        } else {
-            String target = getIntent().getStringExtra(EXTRA_OPEN_URL);
-            if (target == null || !target.startsWith("https://khabara.ru/")) target = "https://khabara.ru/";
-            webView.loadUrl(target);
-        }
+    private void loadSite() {
+        showingError = false;
+        setErrorVisible(false);
+        swipeRefresh.setRefreshing(true);
+        webView.loadUrl(targetUrl);
+    }
 
-        scheduleRssChecks();
-        requestNotificationPermissionIfNeeded();
+    private void showLoadError() {
+        showingError = true;
+        swipeRefresh.setRefreshing(false);
+        setErrorVisible(true);
+    }
+
+    private void setErrorVisible(boolean visible) {
+        if (errorOverlay != null) errorOverlay.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible && webView != null) webView.scrollTo(0, 0);
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     private void scheduleRssChecks() {
@@ -85,7 +229,6 @@ public class MainActivity extends Activity {
                 .setConstraints(constraints)
                 .build();
         WorkManager manager = WorkManager.getInstance(getApplicationContext());
-        // Быстрая первая проверка фиксирует текущую публикацию как исходную точку.
         OneTimeWorkRequest initialCheck = new OneTimeWorkRequest.Builder(RssNewsWorker.class)
                 .setConstraints(constraints)
                 .build();
@@ -105,18 +248,25 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         String target = intent.getStringExtra(EXTRA_OPEN_URL);
-        if (target != null && target.startsWith("https://khabara.ru/")) webView.loadUrl(target);
+        if (target != null && target.startsWith("https://khabara.ru/")) {
+            targetUrl = target;
+            loadSite();
+        }
     }
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) webView.goBack();
-        else super.onBackPressed();
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         if (webView != null) webView.saveState(outState);
+        outState.putString("targetUrl", targetUrl);
         super.onSaveInstanceState(outState);
     }
 
