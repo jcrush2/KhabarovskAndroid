@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.webkit.SslErrorHandler;
 import android.net.http.SslError;
 import android.webkit.WebChromeClient;
@@ -95,7 +96,7 @@ public class MainActivity extends Activity {
 
         pageContainer = new FrameLayout(this);
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.WHITE);
+        webView.setBackgroundColor(isSystemDarkTheme() ? Color.rgb(25, 28, 32) : Color.WHITE);
         pageContainer.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -103,12 +104,13 @@ public class MainActivity extends Activity {
         errorPage.setOrientation(LinearLayout.VERTICAL);
         errorPage.setGravity(Gravity.CENTER);
         errorPage.setPadding(dp(32), dp(24), dp(32), dp(24));
-        errorPage.setBackgroundColor(Color.WHITE);
+        boolean dark = isSystemDarkTheme();
+        errorPage.setBackgroundColor(dark ? Color.rgb(25, 28, 32) : Color.WHITE);
 
         TextView symbol = new TextView(this);
         symbol.setText("☁");
         symbol.setTextSize(58);
-        symbol.setTextColor(Color.rgb(120, 130, 140));
+        symbol.setTextColor(dark ? Color.rgb(170, 180, 190) : Color.rgb(120, 130, 140));
         symbol.setGravity(Gravity.CENTER);
         errorPage.addView(symbol, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -116,7 +118,7 @@ public class MainActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("Сайт временно недоступен");
         title.setTextSize(21);
-        title.setTextColor(Color.rgb(35, 45, 55));
+        title.setTextColor(dark ? Color.rgb(240, 243, 247) : Color.rgb(35, 45, 55));
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(12), 0, dp(8));
         errorPage.addView(title);
@@ -124,7 +126,7 @@ public class MainActivity extends Activity {
         errorMessage = new TextView(this);
         errorMessage.setText("Не удалось загрузить Khabara.Ru. Проверьте подключение к интернету или попробуйте позже.");
         errorMessage.setTextSize(15);
-        errorMessage.setTextColor(Color.rgb(100, 110, 120));
+        errorMessage.setTextColor(dark ? Color.rgb(185, 195, 205) : Color.rgb(100, 110, 120));
         errorMessage.setGravity(Gravity.CENTER);
         errorMessage.setPadding(0, 0, 0, dp(22));
         errorPage.addView(errorMessage);
@@ -154,11 +156,12 @@ public class MainActivity extends Activity {
         // Режим HTML + CSS: выполнение JavaScript и хранилища отключены.
         settings.setJavaScriptEnabled(false);
         // Автоматическое затемнение WebView по системной теме Android.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            WebSettingsCompat.setForceDark(settings, WebSettingsCompat.FORCE_DARK_AUTO);
-        }
         if (Build.VERSION.SDK_INT >= 33) {
+            // Android 13+: алгоритмическое затемнение страниц WebView.
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Android 10–12: принудительное затемнение независимо от эвристики WebView.
+            WebSettingsCompat.setForceDark(settings, WebSettingsCompat.FORCE_DARK_ON);
         }
         settings.setDomStorageEnabled(false);
         settings.setDatabaseEnabled(false);
@@ -256,6 +259,11 @@ public class MainActivity extends Activity {
     private void setErrorVisible(boolean visible) {
         if (errorOverlay != null) errorOverlay.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (visible && webView != null) webView.scrollTo(0, 0);
+    }
+
+    private boolean isSystemDarkTheme() {
+        int nightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return nightMode == Configuration.UI_MODE_NIGHT_YES;
     }
 
     private int dp(int value) {
