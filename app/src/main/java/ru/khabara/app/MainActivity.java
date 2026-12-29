@@ -35,6 +35,11 @@ import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
 import java.util.concurrent.TimeUnit;
+import java.io.ByteArrayInputStream;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 
 public class MainActivity extends Activity {
     public static final String EXTRA_OPEN_URL = "ru.khabara.app.OPEN_URL";
@@ -50,6 +55,15 @@ public class MainActivity extends Activity {
     private FrameLayout pageContainer;
     private String targetUrl = HOME_URL;
     private boolean showingError = false;
+
+    // Блокируются отдельные сторонние рекламные/трекерные домены.
+    // Реклама, встроенная непосредственно в HTML с khabara.ru, этим способом не удаляется.
+    private static final Set<String> BLOCKED_HOSTS = new HashSet<>(Arrays.asList(
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+            "googletagmanager.com", "google-analytics.com", "adservice.google.com",
+            "ads.yandex.ru", "an.yandex.ru", "adfox.ru", "adsystem.ru",
+            "mytarget.ru", "top.mail.ru"
+    ));
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -136,9 +150,10 @@ public class MainActivity extends Activity {
 
     private void configureWebView() {
         WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
+        // Режим HTML + CSS: выполнение JavaScript и хранилища отключены.
+        settings.setJavaScriptEnabled(false);
+        settings.setDomStorageEnabled(false);
+        settings.setDatabaseEnabled(false);
         settings.setLoadsImagesAutomatically(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setUseWideViewPort(true);
@@ -148,6 +163,17 @@ public class MainActivity extends Activity {
 
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri requested = request.getUrl();
+                String host = requested.getHost();
+                if (host != null && isBlockedAdHost(host.toLowerCase(Locale.ROOT))) {
+                    return new android.webkit.WebResourceResponse(
+                            "text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
@@ -197,6 +223,13 @@ public class MainActivity extends Activity {
                 showLoadError();
             }
         });
+    }
+
+    private boolean isBlockedAdHost(String host) {
+        for (String blocked : BLOCKED_HOSTS) {
+            if (host.equals(blocked) || host.endsWith("." + blocked)) return true;
+        }
+        return false;
     }
 
     private void loadSite() {
