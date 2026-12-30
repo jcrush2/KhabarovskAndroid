@@ -296,12 +296,6 @@ public class MainActivity extends Activity {
         }
 
         @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            longPressDetector.onTouchEvent(event);
-            return super.onTouchEvent(event);
-        }
-
-        @Override
         public ActionMode startActionMode(android.view.ActionMode.Callback callback) {
             return null;
         }
