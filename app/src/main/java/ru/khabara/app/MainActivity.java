@@ -32,6 +32,10 @@ import android.view.Menu;
 import android.view.MenuItem;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
@@ -63,6 +67,7 @@ public class MainActivity extends Activity {
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
     private TextView errorMessage;
+    private Button updateButton;
     private FrameLayout errorOverlay;
     private FrameLayout pageContainer;
     private String targetUrl = HOME_URL;
@@ -86,6 +91,7 @@ public class MainActivity extends Activity {
 
         buildScreen();
         configureWebView();
+        checkForAppUpdates();
 
         if (savedInstanceState != null) {
             String restoredUrl = savedInstanceState.getString("targetUrl");
@@ -106,10 +112,23 @@ public class MainActivity extends Activity {
         swipeRefresh.setColorSchemeColors(Color.rgb(0, 145, 235), Color.rgb(22, 55, 91));
 
         pageContainer = new FrameLayout(this);
-        webView = new WebView(this);
+        webView = new ArticleWebView(this);
         webView.setBackgroundColor(isSystemDarkTheme() ? Color.rgb(25, 28, 32) : Color.WHITE);
         pageContainer.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        updateButton = new Button(this);
+        updateButton.setText("Доступно обновление — обновить");
+        updateButton.setVisibility(View.GONE);
+        updateButton.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://khabara.ru/android.html")));
+            } catch (Exception ignored) { }
+        });
+        FrameLayout.LayoutParams updateParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
+        updateParams.setMargins(dp(12), dp(8), dp(12), 0);
+        pageContainer.addView(updateButton, updateParams);
 
         LinearLayout errorPage = new LinearLayout(this);
         errorPage.setOrientation(LinearLayout.VERTICAL);
@@ -180,9 +199,12 @@ public class MainActivity extends Activity {
         // Используем системный sans-serif и масштаб текста из настроек Android.
         settings.setStandardFontFamily("sans-serif");
         settings.setSansSerifFontFamily("sans-serif");
+        settings.setSerifFontFamily("serif");
+        settings.setFixedFontFamily("monospace");
         float systemFontScale = getResources().getConfiguration().fontScale;
         settings.setTextZoom(Math.max(50, Math.min(300, Math.round(systemFontScale * 100f))));
-        settings.setDefaultFontSize(16);
+        settings.setDefaultFontSize(Math.max(8, Math.min(72, Math.round(16f * systemFontScale))));
+        settings.setMinimumFontSize(Math.max(1, Math.min(24, Math.round(8f * systemFontScale))));
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
@@ -190,12 +212,8 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
 
         webView.setWebChromeClient(new WebChromeClient());
-        // Перехватываем долгое нажатие и показываем только собственную команду «Копировать».
-        webView.setLongClickable(true);
-        webView.setOnLongClickListener(v -> {
-            showCopyMenu();
-            return true;
-        });
+        webView.setLongClickable(false);
+        webView.setHapticFeedbackEnabled(true);
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -255,6 +273,60 @@ public class MainActivity extends Activity {
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.cancel();
                 showLoadError();
+            }
+        });
+    }
+
+    private class ArticleWebView extends WebView {
+        ArticleWebView(android.content.Context context) {
+            super(context);
+        }
+
+        @Override
+        public boolean performLongClick() {
+            showCopyMenu();
+            return true;
+        }
+
+        @Override
+        public ActionMode startActionMode(android.view.ActionMode.Callback callback) {
+            return null;
+        }
+
+        @Override
+        public ActionMode startActionMode(android.view.ActionMode.Callback callback, int type) {
+            return null;
+        }
+    }
+
+    private void checkForAppUpdates() {
+        copyExecutor.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL("https://api.github.com/repos/jcrush2/KhabarovskAndroid/actions/runs?branch=main&status=success&per_page=1");
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(10000);
+                connection.setRequestProperty("Accept", "application/vnd.github+json");
+                connection.setRequestProperty("User-Agent", "Khabarovsk-Android");
+                StringBuilder response = new StringBuilder();
+                try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(connection.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) response.append(line);
+                }
+                JSONObject root = new JSONObject(response.toString());
+                JSONArray runs = root.optJSONArray("workflow_runs");
+                if (runs == null || runs.length() == 0) return;
+                int latestRun = runs.getJSONObject(0).optInt("run_number", 0);
+                int installedRun = BuildConfig.GITHUB_RUN_NUMBER;
+                if (latestRun > installedRun) {
+                    runOnUiThread(() -> updateButton.setVisibility(View.VISIBLE));
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (connection != null) connection.disconnect();
             }
         });
     }
@@ -403,6 +475,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        copyExecutor.shutdownNow();
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();
