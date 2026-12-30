@@ -20,8 +20,6 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.ActionMode;
 import android.view.View;
-import android.view.MotionEvent;
-import android.view.GestureDetector;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -221,8 +219,13 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
 
         webView.setWebChromeClient(new WebChromeClient());
-        webView.setLongClickable(false);
+        // Consume long presses before WebView opens native text selection.
+        webView.setLongClickable(true);
         webView.setHapticFeedbackEnabled(true);
+        webView.setOnLongClickListener(v -> {
+            showCopyMenu();
+            return true;
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -287,24 +290,9 @@ public class MainActivity extends Activity {
     }
 
     private class ArticleWebView extends WebView {
-        private final GestureDetector longPressDetector;
-
         ArticleWebView(android.content.Context context) {
             super(context);
-            longPressDetector = new GestureDetector(context,
-                    new GestureDetector.SimpleOnGestureListener() {
-                        @Override
-                        public boolean onDown(MotionEvent event) {
-                            return true;
-                        }
-
-                        @Override
-                        public void onLongPress(MotionEvent event) {
-                            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                            showCopyMenu();
-                        }
-                    });
-            setLongClickable(false);
+            setLongClickable(true);
         }
 
         @Override
@@ -399,9 +387,9 @@ public class MainActivity extends Activity {
 
                 if (title.isEmpty()) title = document.title().trim();
                 final String copiedText = title
-                        + "\\n➤ ПОДРОБНОСТИ: " + articleUrl
-                        + (description.isEmpty() ? "" : "\\n\\n" + description)
-                        + "\\n\\n➡️ Подписаться - @KHV_NEWS";
+                        + System.lineSeparator() + "➤ ПОДРОБНОСТИ: " + articleUrl
+                        + (description.isEmpty() ? "" : System.lineSeparator() + System.lineSeparator() + description)
+                        + System.lineSeparator() + System.lineSeparator() + "➡️ Подписаться - @KHV_NEWS";
 
                 runOnUiThread(() -> {
                     ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
