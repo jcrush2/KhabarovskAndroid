@@ -24,6 +24,16 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Button;
+import android.widget.PopupMenu;
+import android.widget.Toast;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.view.Menu;
+import android.view.MenuItem;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -57,6 +67,7 @@ public class MainActivity extends Activity {
     private FrameLayout pageContainer;
     private String targetUrl = HOME_URL;
     private boolean showingError = false;
+    private final ExecutorService copyExecutor = Executors.newSingleThreadExecutor();
 
     // Блокируются отдельные сторонние рекламные/трекерные домены.
     // Реклама, встроенная непосредственно в HTML с khabara.ru, этим способом не удаляется.
@@ -166,6 +177,12 @@ public class MainActivity extends Activity {
         settings.setDomStorageEnabled(false);
         settings.setDatabaseEnabled(false);
         settings.setLoadsImagesAutomatically(true);
+        // Используем системный sans-serif и масштаб текста из настроек Android.
+        settings.setStandardFontFamily("sans-serif");
+        settings.setSansSerifFontFamily("sans-serif");
+        float systemFontScale = getResources().getConfiguration().fontScale;
+        settings.setTextZoom(Math.max(50, Math.min(300, Math.round(systemFontScale * 100f))));
+        settings.setDefaultFontSize(16);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
@@ -173,6 +190,12 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
 
         webView.setWebChromeClient(new WebChromeClient());
+        // Перехватываем долгое нажатие и показываем только собственную команду «Копировать».
+        webView.setLongClickable(true);
+        webView.setOnLongClickListener(v -> {
+            showCopyMenu();
+            return true;
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -232,6 +255,65 @@ public class MainActivity extends Activity {
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 handler.cancel();
                 showLoadError();
+            }
+        });
+    }
+
+    private void showCopyMenu() {
+        PopupMenu menu = new PopupMenu(this, webView);
+        menu.getMenu().add(Menu.NONE, 1, Menu.NONE, "Копировать");
+        menu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                copyCurrentArticle();
+                return true;
+            }
+            return false;
+        });
+        menu.show();
+    }
+
+    private void copyCurrentArticle() {
+        final String articleUrl = webView != null ? webView.getUrl() : targetUrl;
+        if (articleUrl == null || !articleUrl.startsWith("https://khabara.ru/")) {
+            Toast.makeText(this, "Не удалось определить ссылку на новость", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        Toast.makeText(this, "Копируем новость…", Toast.LENGTH_SHORT).show();
+        copyExecutor.execute(() -> {
+            try {
+                Document document = Jsoup.connect(articleUrl)
+                        .userAgent("Mozilla/5.0 (Android) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+                        .timeout(15000)
+                        .get();
+
+                String title = document.selectFirst("h1") != null
+                        ? document.selectFirst("h1").text().trim()
+                        : document.title().trim();
+
+                String description = "";
+                org.jsoup.nodes.Element descriptionElement = document.selectFirst("meta[name=description]");
+                if (descriptionElement == null) {
+                    descriptionElement = document.selectFirst("meta[property=og:description]");
+                }
+                if (descriptionElement != null) {
+                    description = descriptionElement.attr("content").trim();
+                }
+
+                if (title.isEmpty()) title = document.title().trim();
+                final String copiedText = title
+                        + "\\n➤ ПОДРОБНОСТИ: " + articleUrl
+                        + (description.isEmpty() ? "" : "\\n\\n" + description)
+                        + "\\n\\n➡️ Подписаться - @KHV_NEWS";
+
+                runOnUiThread(() -> {
+                    ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Новость Khabara.Ru", copiedText));
+                    Toast.makeText(this, "Новость скопирована", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() ->
+                        Toast.makeText(this, "Не удалось получить текст новости", Toast.LENGTH_LONG).show());
             }
         });
     }
