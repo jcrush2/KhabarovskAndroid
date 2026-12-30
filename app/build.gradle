@@ -14,8 +14,8 @@ android {
         applicationId 'ru.khabara.app'
         minSdk 23
         targetSdk 35
-        versionCode 6
-        versionName '0.6'
+        versionCode 7
+        versionName '0.0.7'
         buildConfigField "int", "GITHUB_RUN_NUMBER", "${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
     }
 }
