@@ -204,10 +204,16 @@ public class MainActivity extends Activity {
         settings.setSansSerifFontFamily("sans-serif");
         settings.setSerifFontFamily("serif");
         settings.setFixedFontFamily("monospace");
+        // WebView textZoom applies Android's system font scale to page text,
+        // including text styled with CSS. Keep fallback font sizes at their
+        // normal CSS-independent baseline so the scale is not applied twice.
         float systemFontScale = getResources().getConfiguration().fontScale;
-        settings.setTextZoom(Math.max(50, Math.min(300, Math.round(systemFontScale * 100f))));
-        settings.setDefaultFontSize(Math.max(8, Math.min(72, Math.round(16f * systemFontScale))));
-        settings.setMinimumFontSize(Math.max(1, Math.min(24, Math.round(8f * systemFontScale))));
+        int textZoom = Math.max(50, Math.min(300, Math.round(systemFontScale * 100f)));
+        settings.setTextZoom(textZoom);
+        settings.setDefaultFontSize(16);
+        settings.setDefaultFixedFontSize(13);
+        settings.setMinimumFontSize(8);
+        settings.setMinimumLogicalFontSize(8);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
