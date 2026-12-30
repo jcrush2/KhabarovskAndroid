@@ -20,6 +20,8 @@ import android.graphics.Color;
 import android.view.Gravity;
 import android.view.ActionMode;
 import android.view.View;
+import android.view.MotionEvent;
+import android.view.GestureDetector;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -279,14 +281,30 @@ public class MainActivity extends Activity {
     }
 
     private class ArticleWebView extends WebView {
+        private final GestureDetector longPressDetector;
+
         ArticleWebView(android.content.Context context) {
             super(context);
+            longPressDetector = new GestureDetector(context,
+                    new GestureDetector.SimpleOnGestureListener() {
+                        @Override
+                        public boolean onDown(MotionEvent event) {
+                            return true;
+                        }
+
+                        @Override
+                        public void onLongPress(MotionEvent event) {
+                            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                            showCopyMenu();
+                        }
+                    });
+            setLongClickable(false);
         }
 
         @Override
-        public boolean performLongClick() {
-            showCopyMenu();
-            return true;
+        public boolean onTouchEvent(MotionEvent event) {
+            longPressDetector.onTouchEvent(event);
+            return super.onTouchEvent(event);
         }
 
         @Override
