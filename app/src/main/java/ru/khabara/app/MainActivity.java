@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.webkit.SslErrorHandler;
 import android.net.http.SslError;
 import android.webkit.WebChromeClient;
@@ -160,11 +161,6 @@ public class MainActivity extends Activity {
         webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
             @Override
-            public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return super.shouldInterceptRequest(view, request);
-            }
-
-            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (RETRY_URL.equals(uri.toString())) {
@@ -293,7 +289,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        copyExecutor.shutdownNow();
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();
