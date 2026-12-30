@@ -6,7 +6,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.res.Configuration;
 import android.webkit.SslErrorHandler;
 import android.net.http.SslError;
 import android.webkit.WebChromeClient;
@@ -18,27 +17,12 @@ import android.webkit.WebViewClient;
 import android.net.Uri;
 import android.graphics.Color;
 import android.view.Gravity;
-import android.view.ActionMode;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Button;
-import android.widget.PopupMenu;
-import android.widget.Toast;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.view.Menu;
-import android.view.MenuItem;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import org.json.JSONArray;
-import org.json.JSONObject;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import org.jsoup.Jsoup;
-import org.jsoup.nodes.Document;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -52,11 +36,6 @@ import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
 import java.util.concurrent.TimeUnit;
-import java.io.ByteArrayInputStream;
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Locale;
-import java.util.Set;
 
 public class MainActivity extends Activity {
     public static final String EXTRA_OPEN_URL = "ru.khabara.app.OPEN_URL";
@@ -68,21 +47,10 @@ public class MainActivity extends Activity {
     private WebView webView;
     private SwipeRefreshLayout swipeRefresh;
     private TextView errorMessage;
-    private Button updateButton;
     private FrameLayout errorOverlay;
     private FrameLayout pageContainer;
     private String targetUrl = HOME_URL;
     private boolean showingError = false;
-    private final ExecutorService copyExecutor = Executors.newSingleThreadExecutor();
-
-    // Блокируются отдельные сторонние рекламные/трекерные домены.
-    // Реклама, встроенная непосредственно в HTML с khabara.ru, этим способом не удаляется.
-    private static final Set<String> BLOCKED_HOSTS = new HashSet<>(Arrays.asList(
-            "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-            "googletagmanager.com", "google-analytics.com", "adservice.google.com",
-            "ads.yandex.ru", "an.yandex.ru", "adfox.ru", "adsystem.ru",
-            "mytarget.ru", "top.mail.ru"
-    ));
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -92,7 +60,6 @@ public class MainActivity extends Activity {
 
         buildScreen();
         configureWebView();
-        checkForAppUpdates();
 
         if (savedInstanceState != null) {
             String restoredUrl = savedInstanceState.getString("targetUrl");
@@ -113,23 +80,10 @@ public class MainActivity extends Activity {
         swipeRefresh.setColorSchemeColors(Color.rgb(0, 145, 235), Color.rgb(22, 55, 91));
 
         pageContainer = new FrameLayout(this);
-        webView = new ArticleWebView(this);
+        webView = new WebView(this);
         webView.setBackgroundColor(isSystemDarkTheme() ? Color.rgb(25, 28, 32) : Color.WHITE);
         pageContainer.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        updateButton = new Button(this);
-        updateButton.setText("Доступно обновление — обновить");
-        updateButton.setVisibility(View.GONE);
-        updateButton.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://khabara.ru/android.html")));
-            } catch (Exception ignored) { }
-        });
-        FrameLayout.LayoutParams updateParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
-        updateParams.setMargins(dp(12), dp(8), dp(12), 0);
-        pageContainer.addView(updateButton, updateParams);
 
         LinearLayout errorPage = new LinearLayout(this);
         errorPage.setOrientation(LinearLayout.VERTICAL);
@@ -197,21 +151,6 @@ public class MainActivity extends Activity {
         settings.setDomStorageEnabled(false);
         settings.setDatabaseEnabled(false);
         settings.setLoadsImagesAutomatically(true);
-        // Используем системный sans-serif и масштаб текста из настроек Android.
-        settings.setStandardFontFamily("sans-serif");
-        settings.setSansSerifFontFamily("sans-serif");
-        settings.setSerifFontFamily("serif");
-        settings.setFixedFontFamily("monospace");
-        // WebView textZoom applies Android's system font scale to page text,
-        // including text styled with CSS. Keep fallback font sizes at their
-        // normal CSS-independent baseline so the scale is not applied twice.
-        float systemFontScale = getResources().getConfiguration().fontScale;
-        int textZoom = Math.max(50, Math.min(300, Math.round(systemFontScale * 100f)));
-        settings.setTextZoom(textZoom);
-        settings.setDefaultFontSize(16);
-        settings.setDefaultFixedFontSize(13);
-        settings.setMinimumFontSize(8);
-        settings.setMinimumLogicalFontSize(8);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
@@ -219,22 +158,9 @@ public class MainActivity extends Activity {
         settings.setSupportMultipleWindows(false);
 
         webView.setWebChromeClient(new WebChromeClient());
-        // Consume long presses before WebView opens native text selection.
-        webView.setLongClickable(true);
-        webView.setHapticFeedbackEnabled(true);
-        webView.setOnLongClickListener(v -> {
-            showCopyMenu();
-            return true;
-        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                Uri requested = request.getUrl();
-                String host = requested.getHost();
-                if (host != null && isBlockedAdHost(host.toLowerCase(Locale.ROOT))) {
-                    return new android.webkit.WebResourceResponse(
-                            "text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
-                }
                 return super.shouldInterceptRequest(view, request);
             }
 
@@ -287,121 +213,6 @@ public class MainActivity extends Activity {
                 showLoadError();
             }
         });
-    }
-
-    private class ArticleWebView extends WebView {
-        ArticleWebView(android.content.Context context) {
-            super(context);
-            setLongClickable(true);
-        }
-
-        @Override
-        public ActionMode startActionMode(android.view.ActionMode.Callback callback) {
-            return null;
-        }
-
-        @Override
-        public ActionMode startActionMode(android.view.ActionMode.Callback callback, int type) {
-            return null;
-        }
-    }
-
-    private void checkForAppUpdates() {
-        copyExecutor.execute(() -> {
-            HttpURLConnection connection = null;
-            try {
-                URL url = new URL("https://api.github.com/repos/jcrush2/KhabarovskAndroid/actions/runs?branch=main&status=success&per_page=1");
-                connection = (HttpURLConnection) url.openConnection();
-                connection.setRequestMethod("GET");
-                connection.setConnectTimeout(10000);
-                connection.setReadTimeout(10000);
-                connection.setRequestProperty("Accept", "application/vnd.github+json");
-                connection.setRequestProperty("User-Agent", "Khabarovsk-Android");
-                StringBuilder response = new StringBuilder();
-                try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(connection.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) response.append(line);
-                }
-                JSONObject root = new JSONObject(response.toString());
-                JSONArray runs = root.optJSONArray("workflow_runs");
-                if (runs == null || runs.length() == 0) return;
-                int latestRun = runs.getJSONObject(0).optInt("run_number", 0);
-                int installedRun = BuildConfig.GITHUB_RUN_NUMBER;
-                if (latestRun > installedRun) {
-                    runOnUiThread(() -> updateButton.setVisibility(View.VISIBLE));
-                }
-            } catch (Exception ignored) {
-            } finally {
-                if (connection != null) connection.disconnect();
-            }
-        });
-    }
-
-    private void showCopyMenu() {
-        PopupMenu menu = new PopupMenu(this, webView);
-        menu.getMenu().add(Menu.NONE, 1, Menu.NONE, "Копировать");
-        menu.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == 1) {
-                copyCurrentArticle();
-                return true;
-            }
-            return false;
-        });
-        menu.show();
-    }
-
-    private void copyCurrentArticle() {
-        final String articleUrl = webView != null ? webView.getUrl() : targetUrl;
-        if (articleUrl == null || !articleUrl.startsWith("https://khabara.ru/")) {
-            Toast.makeText(this, "Не удалось определить ссылку на новость", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        Toast.makeText(this, "Копируем новость…", Toast.LENGTH_SHORT).show();
-        copyExecutor.execute(() -> {
-            try {
-                Document document = Jsoup.connect(articleUrl)
-                        .userAgent("Mozilla/5.0 (Android) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                        .timeout(15000)
-                        .get();
-
-                String title = document.selectFirst("h1") != null
-                        ? document.selectFirst("h1").text().trim()
-                        : document.title().trim();
-
-                String description = "";
-                org.jsoup.nodes.Element descriptionElement = document.selectFirst("meta[name=description]");
-                if (descriptionElement == null) {
-                    descriptionElement = document.selectFirst("meta[property=og:description]");
-                }
-                if (descriptionElement != null) {
-                    description = descriptionElement.attr("content").trim();
-                }
-
-                if (title.isEmpty()) title = document.title().trim();
-                final String copiedText = title
-                        + System.lineSeparator() + "➤ ПОДРОБНОСТИ: " + articleUrl
-                        + (description.isEmpty() ? "" : System.lineSeparator() + System.lineSeparator() + description)
-                        + System.lineSeparator() + System.lineSeparator() + "➡️ Подписаться - @KHV_NEWS";
-
-                runOnUiThread(() -> {
-                    ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Новость Khabara.Ru", copiedText));
-                    Toast.makeText(this, "Новость скопирована", Toast.LENGTH_SHORT).show();
-                });
-            } catch (Exception e) {
-                runOnUiThread(() ->
-                        Toast.makeText(this, "Не удалось получить текст новости", Toast.LENGTH_LONG).show());
-            }
-        });
-    }
-
-    private boolean isBlockedAdHost(String host) {
-        for (String blocked : BLOCKED_HOSTS) {
-            if (host.equals(blocked) || host.endsWith("." + blocked)) return true;
-        }
-        return false;
     }
 
     private void loadSite() {
