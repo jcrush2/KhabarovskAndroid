@@ -18,6 +18,7 @@ import android.webkit.WebViewClient;
 import android.net.Uri;
 import android.graphics.Color;
 import android.view.Gravity;
+import android.view.ActionMode;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
